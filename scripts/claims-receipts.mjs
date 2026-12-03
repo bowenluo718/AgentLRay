@@ -3,7 +3,7 @@
 // Receipts behind claims.json: the command that recomputes each number the
 // README / hero caption / roadmap publishes. One subcommand per claim, each
 // printing exactly one line; claims.json asserts that line and
-// .github/workflows/claims.yml runs them all.
+// .github/workflows/test.yml runs them all via scripts/verify-claims.mjs.
 //
 //   node scripts/claims-receipts.mjs <receipt-id>
 //   node scripts/claims-receipts.mjs --list
@@ -139,17 +139,22 @@ const receipts = {
     ].join(' · ');
   },
 
-  // README/usage Development: the only workflow builds and deploys the demo;
-  // tests and lint run locally (there is no CI test job).
+  // README/usage Development: two workflows — pages.yml builds/deploys the demo;
+  // test.yml runs tests, generated-file drift, vendor pins and claims on PRs.
   'demo-pages-workflow': () => {
-    const workflows = readdirSync(path.join(ROOT, '.github/workflows')).filter((f) => f.endsWith('.yml'));
-    const yaml = read('.github/workflows/pages.yml');
-    const jobs = blockKeys(yaml, 'jobs:');
-    const triggers = blockKeys(yaml, 'on:');
-    const node = yaml.match(/node-version: '?([\d.x]+)'?/)[1];
-    const branches = [...new Set([...yaml.matchAll(/branches: \[([^\]]*)\]/g)].map((match) => match[1]))];
-    const demo = /VITE_DEMO=1/.test(yaml);
-    return `${workflows.length} workflow (${workflows.join(', ')}) · ${jobs.length} job (${jobs.join(', ')}) on Node ${node} · demo build: ${demo ? 'yes' : 'no'} · on ${triggers.join(', ')} of ${branches.join('/')}`;
+    const workflows = readdirSync(path.join(ROOT, '.github/workflows'))
+      .filter((f) => f.endsWith('.yml'))
+      .sort();
+    const pages = read('.github/workflows/pages.yml');
+    const test = read('.github/workflows/test.yml');
+    const jobs = blockKeys(pages, 'jobs:');
+    const testJobs = blockKeys(test, 'jobs:');
+    const triggers = blockKeys(pages, 'on:');
+    const node = pages.match(/node-version: '?([\d.x]+)'?/)[1];
+    const testNode = test.match(/node-version: '?([\d.x]+)'?/)[1];
+    const branches = [...new Set([...pages.matchAll(/branches: \[([^\]]*)\]/g)].map((match) => match[1]))];
+    const demo = /VITE_DEMO=1/.test(pages);
+    return `${workflows.length} workflow (${workflows.join(', ')}) · pages: ${jobs.length} job (${jobs.join(', ')}) on Node ${node} · demo build: ${demo ? 'yes' : 'no'} · on ${triggers.join(', ')} of ${branches.join('/')} · test: ${testJobs.length} job (${testJobs.join(', ')}) on Node ${testNode}`;
   },
 
   // README Install: "npx @bowenluo718/agent-lray".

@@ -61,6 +61,25 @@ export async function writeManifest(manifestFile, { version, ...rest }) {
   return payload;
 }
 
+/**
+ * 构建输入的稳定哈希（H-4）：同一组输入 → 同一值，与键序无关。
+ * rootfs 清单用它的前 16 位拼 `runtimeVersion`，作为「构建可复现」的可比对标识。
+ */
+export function computeInputsSha256(inputs) {
+  const canonical = (value) => {
+    if (Array.isArray(value)) return value.map(canonical);
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(
+        Object.keys(value)
+          .sort()
+          .map((key) => [key, canonical(value[key])])
+      );
+    }
+    return value;
+  };
+  return createHash('sha256').update(JSON.stringify(canonical(inputs ?? {}))).digest('hex');
+}
+
 function parseArgs(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i++) {
@@ -80,14 +99,31 @@ async function main() {
   const out = args.out;
   const manifest = args.manifest;
   if (!src || !out || !manifest) {
-    console.error('用法：package-runtime.mjs --src <dir> --out <file.tgz> --manifest <file.json> [--version <v>]');
+    console.error('用法：package-runtime.mjs --src <dir> --out <file.tgz> --manifest <file.json> [--version <v>] [--inputs <file.json>]');
     process.exit(2);
   }
   compressRuntime(src, out);
   const digest = await sha256(out);
   const version = args.version && args.version !== 'true' ? args.version : 'dev';
-  await writeManifest(manifest, { version, sha256: digest, size: fs.statSync(out).size });
-  console.log(`✔ ${path.basename(out)}  sha256=${digest}  size=${(fs.statSync(out).size / 1e6).toFixed(1)}MB`);
+  let inputs = {};
+  if (args.inputs && args.inputs !== 'true') {
+    inputs = JSON.parse(fs.readFileSync(args.inputs, 'utf8'));
+  }
+  const inputsSha256 = computeInputsSha256(inputs);
+  const runtimeVersion = `${version}+${inputsSha256.slice(0, 16)}`;
+  const baseId = args['base-id'] && args['base-id'] !== 'true' ? args['base-id'] : undefined;
+  await writeManifest(manifest, {
+    version,
+    ...(baseId ? { baseId } : {}),
+    sha256: digest,
+    size: fs.statSync(out).size,
+    inputsSha256,
+    runtimeVersion,
+    inputs,
+  });
+  console.log(
+    `✔ ${path.basename(out)}  sha256=${digest}  size=${(fs.statSync(out).size / 1e6).toFixed(1)}MB  runtimeVersion=${runtimeVersion}`
+  );
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {

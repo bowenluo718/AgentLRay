@@ -99,6 +99,7 @@ class RootfsInstaller(
      */
     @Synchronized
     fun ensure(): Layout {
+        recoverAppUpgrade()
         val runtimeDir = File(filesDir, "runtime").apply { mkdirs() }
         val rootfsDir = File(runtimeDir, "rootfs")
         val appDir = File(filesDir, "app")
@@ -107,21 +108,31 @@ class RootfsInstaller(
         val version = buildVersionTag()
         // 就绪判定除版本标记外，还要求关键路径存在：陈旧/半成品目录（历史竞态或进程被杀）
         // 会被判定为「未就绪」并自动重建，而不是把残缺 rootfs 交给运行时。
-        if (!isReady(rootfsDir, version, File(rootfsDir, NODE_REL))) {
+        // F-2：版本标记改为「rootfs baseId + app 构建标识」——只改 versionName/versionCode
+        // 时 baseId 不变，rootfs 不再整体重解，用户装进 rootfs 的包与配置得以保留。
+        val baseId = readRootfsBaseId()
+        if (!isReady(rootfsDir, baseId, File(rootfsDir, NODE_REL))) {
             extractLayer(
                 target = rootfsDir,
                 versionMarker = File(runtimeDir, ".rootfs.version"),
-                version = version,
+                version = baseId,
                 assetNames = listOf("rootfs-$assetAbi.tgz", "rootfs-$assetAbi.manifest.json"),
             )
         }
         if (!isReady(appDir, version, File(appDir, THIN_SERVER_REL))) {
-            extractLayer(
-                target = appDir,
-                versionMarker = File(appDir, ".version"),
-                version = version,
-                assetNames = listOf("app-bundle.tgz", "app.manifest.json"),
-            )
+            if (isAppUpgradePending(version)) {
+                // F-1：上一轮 app 层升级已完成全部 rename、只差收尾（杀进程在收尾之前）。
+                // 此时 app/ 已是目标版本内容，直接收尾，不重解 5MB+ 的 app-bundle。
+                finishAppUpgrade(version)
+            } else {
+                extractLayer(
+                    target = appDir,
+                    versionMarker = File(appDir, ".version"),
+                    version = version,
+                    assetNames = listOf("app-bundle.tgz", "app.manifest.json"),
+                    journalTarget = appDir,
+                )
+            }
         }
         // bind target 预创建（PRoot -b 目标必须存在；见 §4.2）。
         File(rootfsDir, "opt/agentlray").mkdirs()
@@ -147,6 +158,23 @@ class RootfsInstaller(
         return "$name-$code-$assetAbi"
     }
 
+    /**
+     * rootfs 的 baseId（F-2）：manifest 中由构建输入（发行版、deb、Node、ABI）推导的稳定标识。
+     * 不含 app 版本号——APK 升级但 rootfs 输入未变时，rootfs 原样保留。
+     * 旧清单无 baseId 时退回 version 字段；两者都缺失时退回构建版本标记（保守整体重建）。
+     */
+    private fun readRootfsBaseId(): String {
+        val manifest = try {
+            readManifest("rootfs-$assetAbi.manifest.json")
+        } catch (e: Exception) {
+            return buildVersionTag()
+        }
+        val baseId = manifest.optString("baseId", "").trim()
+        if (baseId.isNotEmpty()) return baseId
+        val version = manifest.optString("version", "").trim()
+        return if (version.isNotEmpty()) version else buildVersionTag()
+    }
+
     private fun isReady(target: File, version: String, required: File): Boolean {
         val marker = if (target.name == "rootfs") File(target.parentFile, ".rootfs.version") else File(target, ".version")
         return target.isDirectory && target.list()?.isNotEmpty() == true &&
@@ -154,7 +182,13 @@ class RootfsInstaller(
             required.isFile
     }
 
-    private fun extractLayer(target: File, versionMarker: File, version: String, assetNames: List<String>) {
+    private fun extractLayer(
+        target: File,
+        versionMarker: File,
+        version: String,
+        assetNames: List<String>,
+        journalTarget: File? = null,
+    ) {
         val tarName = assetNames[0]
         val manifestName = assetNames[1]
         val required = requiredPathFor(tarName)
@@ -163,6 +197,7 @@ class RootfsInstaller(
         val manifest = readManifest(manifestName)
         verifySha256(tarName, manifest.optString("sha256"))
         val totalBytes = manifest.optLong("size", 0L)
+        if (journalTarget != null) writeJournal(APP_PHASE_PREPARE, version)
 
         val tmp = File(target.parentFile, "${target.name}.tmp")
         if (tmp.exists()) tmp.deleteRecursively()
@@ -177,21 +212,123 @@ class RootfsInstaller(
             if (!sentinel.isFile) {
                 throw IllegalStateException("解压结果残缺：$tarName 缺少 $required（$entries 条目）")
             }
-            // 原子替换
-            if (target.exists()) target.deleteRecursively()
-            if (!tmp.renameTo(target)) {
-                // rename 跨挂载失败时的兜底拷贝
-                tmp.copyRecursively(target, overwrite = true)
-                tmp.deleteRecursively()
+            if (journalTarget != null) {
+                // F-1：事务化替换（app 层）。journal 在删除旧目标之前落盘；任一步被杀，
+                // 下次 ensure() 的 recoverAppUpgrade() 都能幂等续做。
+                writeJournal(APP_PHASE_UPGRADE, version)
+                replaceDirectory(tmp, journalTarget)
+            } else {
+                // 原子替换（rootfs 层，保持原语义）
+                if (target.exists()) target.deleteRecursively()
+                if (!tmp.renameTo(target)) {
+                    // rename 跨挂载失败时的兜底拷贝
+                    tmp.copyRecursively(target, overwrite = true)
+                    tmp.deleteRecursively()
+                }
             }
             versionMarker.parentFile?.mkdirs()
             versionMarker.writeText(version)
             logger("运行时层就绪：${target.name}（$entries 条目）")
+            // 版本标记已写；journal 由 finishAppUpgrade 清理（它同时覆盖 F-1 恢复路径）。
+            if (journalTarget != null) finishAppUpgrade(version)
         } catch (e: Exception) {
             Log.e(TAG, "解压失败：$tarName", e)
             logger("解压失败 $tarName：${e.message}")
             tmp.deleteRecursively()
             throw IllegalStateException("运行时解压失败：$tarName（${e.message}）", e)
+        }
+    }
+
+    // ------------------------------------------------------------ app 层事务化替换（F-1）
+    //
+    // journal 状态（app-upgrade.json）：
+    //   { phase: "prepare", version }  解压已开始（旧 app/ 仍是可用的上一版）
+    //   { phase: "upgrade", version }  已解压校验通过，正在删除旧目标 / rename 新目标
+    // 无 journal = 空闲。recoverAppUpgrade() 只处理 phase=upgrade：
+    //   - app.tmp 完整 → 继续 replaceDirectory（从删除旧目标开始，幂等）；
+    //   - app.tmp 不在且 app/ 完整 → 上一轮已完成 rename，只差收尾 → finishAppUpgrade；
+    //   - 否则清 journal，走正常 extractLayer 重解。
+    // 版本不一致（新 APK 的版本号）时一律清理旧事务，重新解压。
+
+    private fun writeJournal(phase: String, version: String) {
+        val runtimeDir = File(filesDir, "runtime").apply { mkdirs() }
+        val tmp = File(runtimeDir, "app-upgrade.json.tmp")
+        tmp.writeText(JSONObject().put("phase", phase).put("version", version).toString())
+        if (!tmp.renameTo(File(runtimeDir, "app-upgrade.json"))) {
+            File(runtimeDir, "app-upgrade.json").delete()
+            if (!tmp.renameTo(File(runtimeDir, "app-upgrade.json"))) {
+                throw IllegalStateException("无法写入 app 升级 journal")
+            }
+        }
+    }
+
+    private fun readJournal(): Pair<String, String>? {
+        val file = File(File(filesDir, "runtime"), "app-upgrade.json")
+        if (!file.isFile) return null
+        return try {
+            val json = JSONObject(file.readText())
+            val phase = json.optString("phase", "")
+            val version = json.optString("version", "")
+            if (phase.isEmpty() || version.isEmpty()) null else phase to version
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun clearJournal() {
+        File(File(filesDir, "runtime"), "app-upgrade.json").delete()
+        File(File(filesDir, "runtime"), "app-upgrade.json.tmp").delete()
+    }
+
+    private fun isAppUpgradePending(version: String): Boolean {
+        val (phase, journalVersion) = readJournal() ?: return false
+        return phase == APP_PHASE_UPGRADE && journalVersion == version
+    }
+
+    private fun finishAppUpgrade(version: String) {
+        val appDir = File(filesDir, "app")
+        File(appDir, ".version").apply { parentFile?.mkdirs() }.writeText(version)
+        clearJournal()
+        logger("app upgrade recovered（${version}）")
+    }
+
+    /** 启动前恢复中断的 app 层升级（F-1）。只处理 phase=upgrade 的残留。 */
+    private fun recoverAppUpgrade() {
+        val (phase, journalVersion) = readJournal() ?: return
+        val appDir = File(filesDir, "app")
+        val tmp = File(filesDir, "app.tmp")
+        val version = buildVersionTag()
+        if (phase != APP_PHASE_UPGRADE) {
+            // prepare 阶段中断：旧 app/ 未被触碰，清掉半成品与 journal 后走正常流程。
+            tmp.deleteRecursively()
+            clearJournal()
+            return
+        }
+        if (journalVersion != version) {
+            // 新 APK 版本接手旧事务：旧事务的目标已无意义，丢弃后按新清单重解。
+            logger("app upgrade journal 版本不符（${journalVersion} → ${version}），丢弃旧事务")
+            tmp.deleteRecursively()
+            clearJournal()
+            return
+        }
+        if (File(tmp, THIN_SERVER_REL).isFile) {
+            logger("app upgrade recovered：继续完成替换")
+            replaceDirectory(tmp, appDir)
+            finishAppUpgrade(version)
+        } else if (File(appDir, THIN_SERVER_REL).isFile) {
+            finishAppUpgrade(version)
+        } else {
+            logger("app upgrade recovered：app 与临时目录均不完整，重新解压")
+            clearJournal()
+        }
+    }
+
+    /** 删除旧目标并 rename 新目录；每一步可被重入。rename 跨挂载失败时回退拷贝。 */
+    private fun replaceDirectory(src: File, target: File) {
+        if (target.exists()) target.deleteRecursively()
+        if (!src.renameTo(target)) {
+            src.copyRecursively(target, overwrite = true)
+            src.deleteRecursively()
         }
     }
 
@@ -350,5 +487,9 @@ class RootfsInstaller(
 
         /** app bundle 完整性哨兵：薄服务入口。 */
         private const val THIN_SERVER_REL = "bin/thin-server.js"
+
+        /** app 升级 journal 阶段（F-1）：解压中 / 替换中。 */
+        private const val APP_PHASE_PREPARE = "prepare"
+        private const val APP_PHASE_UPGRADE = "upgrade"
     }
 }

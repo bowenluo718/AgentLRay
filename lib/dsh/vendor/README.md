@@ -365,6 +365,32 @@ vendor 产物是 ESM，运行期依赖如下（**均已在本仓库根 `package.
 
 7. 更新本 README 中的 commit 号与 commit 日期，以及 §3 文件清单（若上游新增/删除/改名了文件）。
 
+8. 重新登记 `src/` 哈希清单并校验 `dist/` 同步：
+
+   ```bash
+   node scripts/verify-vendor.mjs --update   # 人工确认 diff 后提交 lib/dsh/vendor/pins.json
+   node scripts/verify-vendor.mjs --check
+   cd lib/dsh/vendor && npx tsc -p tsconfig.json --noCheck
+   cd ../../.. && git diff --exit-code -- lib/dsh/vendor/dist
+   ```
+
+   `pins.json` **只钉 `src/`**（唯一人工维护面）；`dist/` 是纯编译产物，用「重编译 + `git diff --exit-code`」检查，不参与哈希。CI 的 vendor job 同时跑这两步：手改 `src/` 未登记 → pins 校验红；改了 `src/` 没重编译 → dist diff 红。
+
+### 7.1 补丁可撤矩阵（上游同步时逐条判定）
+
+| §4 补丁 | 能否撤销 | 判定条件 |
+| --- | --- | --- |
+| 4.1 / 4.2 类型桩（`identity-store.ts` / `rpc-router.ts`） | 否 | 上游仍把这些类型放在未发布的内部包，本仓库无法直接 import；只有上游发布公开类型包才可改回依赖 |
+| 4.3 `client-core/index.ts` 删除 re-export | 是 | 上游若不再 re-export 这些符号（或本仓库调用方已不依赖），删除整段补丁 |
+| 4.4 `plugin/config.ts` 移除 Schemastery / Cordis | 是 | 上游若已移除 Cordis / Schemastery 依赖，直接采用上游版本 |
+| 4.5 跨包 import 重写 | 否 | 借码形态决定：上游内部包名在本仓库不可解析，必须重写 |
+| 4.6 借码头部注释 | 否 | 许可证与来源追溯要求，必须保留 |
+| 4.8 `connection-controller.ts` 并发连接不按设备顶替 | 待评估 | 上游若已修复同设备并发连接的顶替问题，撤销本补丁并补验收用例 |
+| 4.9 / 4.13 `server-api.ts` / `server-connection.ts` 错误原因与日志 | 待评估 | 上游若保留底层 `cause` 并输出等价日志，撤销本补丁 |
+| 4.10 `server-credentials.ts` 锁降级与残留清理 | 待评估 | 上游若支持非硬链接文件系统的锁降级，撤销本补丁 |
+| 4.11 / 4.12 / 4.12.1 `server-api.ts` 无锁快路径与派生身份登记 | 待评估 | 上游若修复同一竞态/空账号登记问题，撤销并保留回归用例 |
+| 4.7 loopback 两端自研 | 不适用 | 不是补丁，是本仓库自研实现，不随上游同步 |
+
 ## 8. 后续路径：上游发布到公开 npm 时改回直接依赖
 
 本借码层是**过渡方案**。若上游未来把 `@dsh-remote/crypto`、`@dsh-remote/protocol`、`@dsh-remote/webrtc`、`@dsh-remote/client-core` 发布到公开 npm registry，则应改为在根 `package.json` 直接依赖这些包，删除整个 `lib/dsh/vendor/`，并把调用方的 `require('<abs>/lib/dsh/vendor/dist/index.js')` 换成对上游包的直接引用（届时同样需要一层命名空间聚合，以规避包间同名导出冲突）。在此之前，本目录是唯一的连接骨架来源。
