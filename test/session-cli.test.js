@@ -678,11 +678,17 @@ test('sessions resume --run 传递平台退出码（非零）', async () => {
 
 test('sessions resume --run 平台 CLI 不存在时报错退出', async () => {
   const home = await makeTmpHome();
-  // 有效 cwd（避免先命中"会话 cwd 不存在"校验），但 HOME 外 PATH 不含 codex →
-  // spawn 报 ENOENT → 明确报错
+  // 有效 cwd（避免先命中"会话 cwd 不存在"校验），但 PATH 指向空目录 →
+  // 不依赖宿主是否装了 codex，spawn 必然 ENOENT → 明确报错。
   const workdir = path.join(home, 'nocli');
+  const emptyBin = path.join(home, 'empty-bin');
   await fsp.mkdir(workdir, { recursive: true });
-  const res = runCli(home, ['sessions', 'resume', '--platform', 'codex', '--id', '01900000-0000-7000-8000-000000000001', '--run', '--cwd', workdir]);
+  await fsp.mkdir(emptyBin, { recursive: true });
+  const res = runCli(
+    home,
+    ['sessions', 'resume', '--platform', 'codex', '--id', '01900000-0000-7000-8000-000000000001', '--run', '--cwd', workdir],
+    { PATH: emptyBin }
+  );
   assert.equal(res.status, 1);
   assert.match(res.stderr, /Failed to run/);
 });

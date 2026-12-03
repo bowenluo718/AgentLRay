@@ -1,7 +1,7 @@
 # `RootfsInstaller.ensure()` 单飞与替换契约
 
 - **文档类型**：契约（不变量 / 边界 / 反证 / 未验证）
-- **基底**：`10a493b`（master）+ 批次四工作区（F-1 事务化、F-2 baseId）
+- **基底**：`87db84e`（批次四，F-1 事务化 / F-2 baseId / 复审整改）
 - **代码**：`android/android/app/src/main/java/com/agentlray/app/RootfsInstaller.kt`
 - **调用方**：`App.onCreate` 的后台线程、`App.ensureLayout()`（`MainActivity.onStart → runtime.start()` 路径）
 - **相关设计**：`docs/design/design-android-mobile-app.zh-CN.md` §3/§4.4/§6.1
@@ -19,9 +19,9 @@
 5. **app 层事务化（F-1）**：`runtime/app-upgrade.json` 记录 `prepare|upgrade`；`ensure()` 入口先
    `recoverAppUpgrade()`。`phase=upgrade` 且 tmp 完整 → 继续替换；tmp 不在但 app 完整 → 只补标记与
    收尾（日志 `app upgrade recovered`）；否则丢弃事务重解。新 APK 版本接手旧事务时丢弃旧事务。
-6. **rootfs 版本只认 baseId（F-2）**：`baseId` 由构建输入（ABI/suite/mirror/packages/Node 版本与
-   SHA-256）推导，不含 app 版本号；APK 升级但输入不变时 rootfs 原样保留。清单缺 `baseId` 时退回
-   `version`，两者皆缺才退回 APK 版本标记（保守重建）。
+6. **rootfs 版本只认 baseId（F-2）**：`baseId` 由构建输入（ABI/suite/mirror/packages、dpkg 全量
+   name/version、apt 缓存 deb 的 SHA-256、Node 版本与 SHA-256）推导，不含 app 版本号；APK 升级但
+   输入不变时 rootfs 原样保留。清单缺 `baseId` 时退回 `version`，两者皆缺才退回 APK 版本标记（保守重建）。
 7. **数据目录永不参与替换**：`filesDir/.agentlray` 是持久数据（hosts/secret/dsh 凭据），任何层重建
    都不触碰。
 
@@ -49,7 +49,7 @@
 | 5 | 在 `phase=upgrade` 落盘后、rename 前杀进程（app 层） | 下次启动 `recoverAppUpgrade()` 应从 tmp 续做，**不重解** app-bundle |
 | 6 | 在 rename 完成、写标记前杀进程（app 层） | 下次启动 tmp 已不在、app 完整 → 只补标记，日志 `app upgrade recovered` |
 | 7 | 只改 `APP_VERSION_NAME`（如 0.1.1 → 0.1.2）重建 APK | rootfs 目录 mtime 不变、`.rootfs.version` 内容不变（baseId 相同） |
-| 8 | 改 Node 版本或 deb 锁后重建 APK | baseId 变化 → rootfs 整体重解 |
+| 8 | 改 Node 版本、deb 版本/哈希（或 `--update-lock`）后重建 APK | baseId 变化 → rootfs 整体重解 |
 
 ## 4. 未验证
 
@@ -59,4 +59,5 @@
   故障注入。
 - **跨挂载 rename 回退路径**：`filesDir` 通常在单一分区，回退分支未在真实设备触发。
 - **F-2 的 deb 锁生成**：`build-rootfs.sh` 需要 root/debootstrap/chroot 环境，本机未执行完整构建；锁文件
-  由首次真实构建生成后提交。
+  由首次真实构建生成后提交。锁比对已覆盖 deb 版本集合、缓存 deb 哈希与 Node 哈希（`build-rootfs.sh` 3.0），
+  但尚无真实 lock 可供端到端验证。

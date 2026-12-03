@@ -218,18 +218,31 @@ for entry in \
 done
 
 # ---------------------------------------------------------------- 签名校验（G-1）
-# 清单：apksigner verify 的 v2/v3 全为 true（minSdk 26 只认 APK Signature Scheme）；release 构建（已配置正式签名）时
-# 证书 SHA-256 必须与上一次发布一致——用 APKSIGNER_CERT_SHA256 或
-# android/build/last-release-cert.sha256 记录。校验失败不产出 dist/ 产物。
+# 清单：apksigner verify 的 v2/v3 全为 true（minSdk 26 只认 APK Signature Scheme）。
+# 证书 pin 只对「release + 已配置正式签名」生效：用 APKSIGNER_CERT_SHA256 或
+# android/build/last-release-cert.sha256 记录。release 未配置 keystore 时 Gradle 回退
+# debug 签名（本地冒烟），不能写入发布 pin，否则会污染下一次正式发布。
+# 校验失败不产出 dist/ 产物。
 step "签名校验"
+HAS_RELEASE_SIGNING=0
+if [ -n "${AGENTLRAY_KEYSTORE:-}" ]; then
+  HAS_RELEASE_SIGNING=1
+fi
+case " ${AGENTLRAY_GRADLE_ARGS:-} " in
+  *" -PagentlrayKeystore="*) HAS_RELEASE_SIGNING=1 ;;
+esac
+PIN_RELEASE_CERT=0
+if [ "$BUILD_TYPE" = release ] && [ "$HAS_RELEASE_SIGNING" -eq 1 ]; then
+  PIN_RELEASE_CERT=1
+fi
 APK_BUILD_TOOLS="$(find "$SDK/build-tools" -maxdepth 1 -mindepth 1 -type d 2>/dev/null |
   sort -V | tail -n1)"
 APKSIGNER="$APK_BUILD_TOOLS/apksigner"
 if [ ! -x "$APKSIGNER" ]; then
-  if [ "$BUILD_TYPE" = release ] && [ -n "${AGENTLRAY_KEYSTORE:-}" ]; then
+  if [ "$PIN_RELEASE_CERT" -eq 1 ]; then
     die "未找到 apksigner（$APK_BUILD_TOOLS/apksigner），无法校验 release 签名，不产出产物。"
   fi
-  echo "  ⚠ 未找到 apksigner，跳过签名校验（debug 构建）。"
+  echo "  ⚠ 未找到 apksigner，跳过签名校验（debug 构建或未配置正式签名）。"
 else
   verify_out="$("$APKSIGNER" verify --verbose --print-certs "$APK" 2>&1)" || die "apksigner verify 失败，不产出产物：
 $verify_out"
@@ -241,20 +254,22 @@ $verify_out"
   cert_sha="$(sed -n 's/.*certificate SHA-256 digest: //p' <<<"$verify_out" | head -n1 |
     tr -d '[:space:]' | tr 'A-F' 'a-f')"
   [ -n "$cert_sha" ] || die "apksigner 未输出证书 SHA-256，不产出产物。"
-  CERT_RECORD="$ANDROID_ROOT/build/last-release-cert.sha256"
-  EXPECTED_CERT="${APKSIGNER_CERT_SHA256:-}"
-  if [ -z "$EXPECTED_CERT" ] && [ -f "$CERT_RECORD" ]; then
-    EXPECTED_CERT="$(tr -d '[:space:]' < "$CERT_RECORD" | tr 'A-F' 'a-f')"
-  fi
-  if [ -n "$EXPECTED_CERT" ] && [ "$EXPECTED_CERT" != "$cert_sha" ]; then
-    die "签名证书与上一版不一致，不产出产物（期望 $EXPECTED_CERT，实际 $cert_sha）。
+  if [ "$PIN_RELEASE_CERT" -eq 1 ]; then
+    CERT_RECORD="$ANDROID_ROOT/build/last-release-cert.sha256"
+    EXPECTED_CERT="${APKSIGNER_CERT_SHA256:-}"
+    if [ -z "$EXPECTED_CERT" ] && [ -f "$CERT_RECORD" ]; then
+      EXPECTED_CERT="$(tr -d '[:space:]' < "$CERT_RECORD" | tr 'A-F' 'a-f')"
+    fi
+    if [ -n "$EXPECTED_CERT" ] && [ "$EXPECTED_CERT" != "$cert_sha" ]; then
+      die "签名证书与上一版不一致，不产出产物（期望 $EXPECTED_CERT，实际 $cert_sha）。
   → 确认签名密钥未被替换；确属换签时删除 $CERT_RECORD 或更新 APKSIGNER_CERT_SHA256。"
-  fi
-  if [ "$BUILD_TYPE" = release ]; then
+    fi
     mkdir -p "$(dirname "$CERT_RECORD")"
     printf '%s\n' "$cert_sha" > "$CERT_RECORD"
+    echo "  证书 SHA-256: $cert_sha（已写入发布 pin）"
+  else
+    echo "  证书 SHA-256: $cert_sha（debug/未配置正式签名，不写入发布 pin）"
   fi
-  echo "  证书 SHA-256: $cert_sha"
 fi
 
 # ---------------------------------------------------------------- 发布产物

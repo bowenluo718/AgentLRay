@@ -8,7 +8,7 @@
 - **Session browser** with tool-call inspection, trace/waterfall view, spawn tracking and message timeline
 - **Prompt tooling** — extraction (noise filtered), template clustering with outcome attribution, Claude-powered rewrites
 - **Global search** across all platforms, insights dashboard
-- **React 19 + Vite frontend** served by an Express backend; 922 tests on Node's built-in runner (`npm test`, 2026-12-03). Two GitHub Actions workflows: `pages.yml` builds and deploys the demo, `test.yml` runs tests, generated-file drift, vendor pins and claims on PRs/master
+- **React 19 + Vite frontend** served by an Express backend; 928 tests on Node's built-in runner (`npm test`, 2026-12-03). Two GitHub Actions workflows: `pages.yml` builds and deploys the demo, `test.yml` runs tests, generated-file drift, vendor pins and claims on PRs/master
 - **Unified session status** — a four-state model (`awaiting-input` / `working` / `waiting` / `stopped`) derived from record evidence, shared by the sidebar, a kanban board view, the SSE live tail and the terminal CLI; time windows are configurable
 - **Custom platform adapters** — drop a JavaScript adapter into a project `platforms/` directory or `~/.agentlray/platforms/` to add a platform without touching the source; merged at startup, broken files never block boot
 - **Resume for built-in platforms** — `codex`/`claude-code`/`omp`/`gemini`/`hermes` native resume from the CLI or a copy-button, with configurable executable resolution; dsh is an interactive TUI and supports neither resume nor create. Windows support (PowerShell quoting, `%USERPROFILE%` home) throughout

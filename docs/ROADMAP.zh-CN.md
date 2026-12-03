@@ -8,7 +8,7 @@
 - **会话浏览器**，支持工具调用检查、trace/瀑布视图、spawn 追踪与消息时间线
 - **Prompt 工具链** — 提取（已过滤噪音）、带结果归因的模板聚类、由 Claude 驱动的改写
 - **跨全部平台的全局搜索**、洞察面板
-- **React 19 + Vite 前端**，由 Express 后端服务；基于 Node 内置运行器的 922 个测试（`npm test`，2026-12-03）。两个 GitHub Actions 工作流：`pages.yml` 构建并部署 demo，`test.yml` 在 PR/master 上运行测试、生成物漂移检查、vendor pin 与 claims 复算
+- **React 19 + Vite 前端**，由 Express 后端服务；基于 Node 内置运行器的 928 个测试（`npm test`，2026-12-03）。两个 GitHub Actions 工作流：`pages.yml` 构建并部署 demo，`test.yml` 在 PR/master 上运行测试、生成物漂移检查、vendor pin 与 claims 复算
 - **统一会话状态** — 由记录证据推导的四态模型（`awaiting-input` / `working` / `waiting` / `stopped`），被侧栏、任务看板视图、SSE 实时尾随与终端 CLI 共享；时间窗口可配置
 - **自定义平台适配器** — 把一个 JavaScript 适配器放进项目 `platforms/` 目录或 `~/.agentlray/platforms/` 即可接入平台，无需触碰源码；启动时合并，坏文件绝不阻塞启动
 - **内置平台可续跑** — `codex` / `claude-code` / `omp` / `gemini` / `hermes` 可从 CLI 或复制按钮原生续跑，可配置可执行文件解析；dsh 是交互式 TUI，既不支持续跑也不支持新建。全程支持 Windows（PowerShell 引用、`%USERPROFILE%` 家目录）

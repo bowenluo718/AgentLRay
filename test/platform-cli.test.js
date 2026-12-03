@@ -244,11 +244,17 @@ test('platform validate 坏文件：缺 label / 缺必需函数 / id 非法 / �
     `'use strict';\nmodule.exports = { id: 'Bad_ID', label: 'Bad Id', defaultDir: () => '${smokeDir}', list: async () => [], parse: async () => null, getSession: async () => null };\n`
   );
 
+  // 导出非对象（根对象 JSON Pointer 为空串）
+  const nonObject = path.join(tmpHome, 'cli-nonobject.js');
+  fs.writeFileSync(nonObject, "'use strict';\nmodule.exports = 42;\n");
+
   const cases = [
     [noLabel, /label 必须是字符串/, 'platform.adapter.invalidLabel', '/label'],
     [noFn, /缺少必需函数 getSession/, 'platform.adapter.missingFunction', '/getSession'],
     [badId, /id 不合法/, 'platform.adapter.invalidId', '/id'],
     [path.join(tmpHome, 'does-not-exist.js'), /不存在/, 'validate', undefined],
+    // 导出非对象：根对象 JSON Pointer 是空字符串，必须显式输出 ''。
+    [nonObject, /导出非对象/, 'platform.adapter.notObject', ''],
   ];
   for (const [file, expected, code, pointer] of cases) {
     const res = runCli(tmpHome, ['platform', 'validate', file, '--json']);
@@ -257,7 +263,7 @@ test('platform validate 坏文件：缺 label / 缺必需函数 / id 非法 / �
     assert.equal(data.schemaVersion, 1);
     assert.equal(data.kind, 'error');
     assert.equal(data.error.code, code, `${file} 应携带稳定错误码`);
-    if (pointer) assert.equal(data.error.path, pointer, `${file} 应携带 JSON Pointer`);
+    if (pointer !== undefined) assert.equal(data.error.path, pointer, `${file} 应携带 JSON Pointer`);
     else assert.equal('path' in data.error, false, '非结构错误不应携带 path');
     assert.match(data.error.message, expected, `${file} 错误信息应含原因`);
   }

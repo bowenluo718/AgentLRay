@@ -24,7 +24,7 @@ npm run pack:build
 
 | 检查 | 本机命令 | CI（`.github/workflows/test.yml`） | 说明 |
 | --- | --- | --- | --- |
-| 单元/集成测试 | `npm test` | ✓ `test` job | 922 项（2026-12-03） |
+| 单元/集成测试 | `npm test` | ✓ `test` job | 928 项（2026-12-03） |
 | 生成物漂移 | `npm run build:ui && git diff --exit-code` | ✓ `generated` job | `lib/generated/diagnostics.cjs` 禁止手改 |
 | 前端类型 | `npx tsc -b frontend` | ✓ `generated` job | |
 | claims 复算 | `node scripts/verify-claims.mjs` | ✓ `generated` job（`--skip test-count`） | test-count 由 `test` job 覆盖 |

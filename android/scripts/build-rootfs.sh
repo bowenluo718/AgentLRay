@@ -55,27 +55,10 @@ chroot "$ROOTFS" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get update
 chroot "$ROOTFS" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
   libstdc++6 ca-certificates tzdata
 
-# 2.1) 构建可复现（H-4）：记录本次 deb 版本与下载缓存哈希；已有 lock 时先比对。
+# 2.1) 构建可复现（H-4）：记录本次 deb 版本与下载缓存哈希。
+# 锁比对在 Node 哈希就绪后统一执行（见 3.0），确保 deb 与 Node 输入都参与。
 LOCK_FILE="$REPO_ROOT/android/scripts/rootfs-lock.json"
 chroot "$ROOTFS" dpkg-query -W -f='${Package}\t${Version}\n' | sort > "$BUILD_DIR/packages.actual"
-if [ -f "$LOCK_FILE" ] && [ "$UPDATE_LOCK" -eq 0 ]; then
-  if ! node -e '
-    const fs = require("fs");
-    const lock = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-    const actual = new Set(fs.readFileSync(process.argv[2], "utf8").split("\n").filter(Boolean));
-    const drift = (lock.packages || [])
-      .map((p) => `${p.name}\t${p.version}`)
-      .filter((line) => !actual.has(line));
-    if (drift.length) {
-      console.error(`deb 版本与 ${process.argv[1]} 不一致：`);
-      for (const line of drift.slice(0, 20)) console.error(`  ${line}`);
-      process.exit(1);
-    }
-  ' "$LOCK_FILE" "$BUILD_DIR/packages.actual"; then
-    die "rootfs deb 版本漂移（镜像内容已变）。确认后运行：$0 $ABI --update-lock"
-  fi
-  echo "  deb 版本与 lock 一致：$(basename "$LOCK_FILE")"
-fi
 # 下载缓存中保留的 deb 逐个哈希，作为 SHA256SUMS pin 的可复算来源。
 DEB_SUMS="$BUILD_DIR/debs.sha256"
 : > "$DEB_SUMS"
@@ -93,10 +76,48 @@ curl -fsSL "$NODE_URL" -o "$BUILD_DIR/$NODE_TAR"
 NODE_SHA="$(sha256sum "$BUILD_DIR/$NODE_TAR" | awk '{print $1}')"
 echo "    node tarball sha256=$NODE_SHA"
 
-# 3.1) baseId（F-2）：只由 rootfs 输入推导，不含 app 版本号。
+# 3.0) 锁比对（H-4）：deb 版本集合、缓存 deb 哈希、Node 哈希任一漂移即失败。
+if [ -f "$LOCK_FILE" ] && [ "$UPDATE_LOCK" -eq 0 ]; then
+  if ! node -e '
+    const fs = require("fs");
+    const lock = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    const lines = (file) => fs.readFileSync(file, "utf8").split("\n").map((line) => line.trim()).filter(Boolean);
+    const pkgLock = new Set((lock.packages || []).map((p) => `${p.name}\t${p.version}`));
+    const pkgActual = new Set(lines(process.argv[2]));
+    const pkgDrift = [...pkgLock].filter((line) => !pkgActual.has(line))
+      .concat([...pkgActual].filter((line) => !pkgLock.has(line)))
+      .map((line) => `pkg ${line}`);
+    const debLock = new Map((lock.debs || []).map((d) => [d.file, String(d.sha256).toLowerCase()]));
+    const debActual = new Map(lines(process.argv[3]).map((line) => {
+      const match = line.match(/^([0-9a-fA-F]{64})\s+(.+)$/);
+      return match ? [match[2], match[1].toLowerCase()] : null;
+    }).filter(Boolean));
+    const debDrift = [];
+    for (const [file, sha] of debLock) {
+      if (!debActual.has(file)) debDrift.push(`deb missing ${file}`);
+      else if (debActual.get(file) !== sha) debDrift.push(`deb changed ${file}`);
+    }
+    for (const file of debActual.keys()) if (!debLock.has(file)) debDrift.push(`deb extra ${file}`);
+    const nodeDrift = lock.nodeSha256 && String(lock.nodeSha256).toLowerCase() !== String(process.argv[4]).toLowerCase()
+      ? [`node sha256 ${lock.nodeSha256} != ${process.argv[4]}`] : [];
+    const drift = [...pkgDrift, ...debDrift, ...nodeDrift];
+    if (drift.length) {
+      console.error(`rootfs 输入与 ${process.argv[1]} 不一致：`);
+      for (const line of drift.slice(0, 20)) console.error(`  ${line}`);
+      process.exit(1);
+    }
+  ' "$LOCK_FILE" "$BUILD_DIR/packages.actual" "$DEB_SUMS" "$NODE_SHA"; then
+    die "rootfs 输入漂移（镜像内容已变）。确认后运行：$0 $ABI --update-lock"
+  fi
+  echo "  rootfs 输入与 lock 一致：$(basename "$LOCK_FILE")"
+fi
+
+# 3.1) baseId（F-2）：由 rootfs 实际输入（含 deb 版本/哈希）推导，不含 app 版本号。
 BASE_ID="$(node "$REPO_ROOT/android/scripts/rootfs-base-id.mjs" \
   --abi "$ABI" --suite "$UBUNTU_SUITE" --mirror "$MIRROR" \
   --packages "libstdc++6,ca-certificates,tzdata" \
+  --package-versions-file "$BUILD_DIR/packages.actual" \
+  --deb-sums-file "$DEB_SUMS" \
   --node "$NODE_VERSION" --node-sha256 "$NODE_SHA")"
 echo "    baseId=$BASE_ID"
 
@@ -148,12 +169,16 @@ mkdir -p "$ASSETS"
 INPUTS_JSON="$BUILD_DIR/inputs.json"
 node -e '
   const fs = require("fs");
+  const lines = (file) => fs.readFileSync(file, "utf8").split("\n").map((line) => line.trim()).filter(Boolean);
   fs.writeFileSync(process.argv[1], `${JSON.stringify({
     abi: process.argv[2], suite: process.argv[3], mirror: process.argv[4],
     packages: process.argv[5].split(","), nodeVersion: process.argv[6],
     nodeSha256: process.argv[7], baseId: process.argv[8],
+    packageVersions: lines(process.argv[9]),
+    debSha256: lines(process.argv[10]),
   }, null, 2)}\n`);
-' "$INPUTS_JSON" "$ABI" "$UBUNTU_SUITE" "$MIRROR" "libstdc++6,ca-certificates,tzdata" "$NODE_VERSION" "$NODE_SHA" "$BASE_ID"
+' "$INPUTS_JSON" "$ABI" "$UBUNTU_SUITE" "$MIRROR" "libstdc++6,ca-certificates,tzdata" "$NODE_VERSION" "$NODE_SHA" "$BASE_ID" \
+  "$BUILD_DIR/packages.actual" "$DEB_SUMS"
 node "$REPO_ROOT/android/scripts/package-runtime.mjs" \
   --src "$ROOTFS" \
   --out "$ASSETS/rootfs-${ABI}.tgz" \

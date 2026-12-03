@@ -1,8 +1,8 @@
 {
-  "$comment": "Receipts for every number AgentLRay publishes in prose: the README first screen, the hero figure caption, the FAQ and the roadmap. Each claim carries the command that recomputes it from committed artifacts (scripts/claims-receipts.mjs derives the figures from the platform registry, lib/config.js, package.json, the pages workflow, the demo sample log and the test fixtures) or check.manual with the reason no command can. The readme-no-version receipt keeps version-specific installation details in release notes rather than the README. .github/workflows/test.yml recomputes every entry via scripts/verify-claims.mjs (the test-count receipt is covered by npm test in the test job); run `node scripts/verify-claims.mjs` locally to do the same.",
+  "$comment": "Receipts for every number AgentLRay publishes in prose: the README first screen, the hero figure caption, the FAQ and the roadmap. Each claim carries the command that recomputes it from committed artifacts (scripts/claims-receipts.mjs derives the figures from the platform registry, lib/config.js, package.json, the pages workflow, the demo sample log and the test fixtures) or check.manual with the reason no command can. The readme-no-version receipt keeps version-specific installation details in release notes rather than the README. .github/workflows/test.yml recomputes every entry via scripts/verify-claims.mjs (the test-count receipt is asserted in the test job from the same npm test TAP log); run `node scripts/verify-claims.mjs` locally to do the same.",
   "project": "AgentLRay",
   "repository": "https://github.com/bowenluo718/AgentLRay",
-  "updated": "2026-11-19",
+  "updated": "2026-12-03",
   "claims": [
     {
       "id": "platform-registry",
@@ -91,10 +91,10 @@
     },
     {
       "id": "test-count",
-      "claim": "922 tests pass on Node's built-in test runner, the count docs/ROADMAP.md records for `npm test`.",
-      "value": "922",
-      "metric": "passing node:test cases (# tests 922 / # pass 922 / # fail 0)",
-      "method": "npm test → node --require ./test/setup-env.cjs --test test/*.test.js, and the TAP summary is asserted. The roadmap sentence ('922 tests on Node's built-in runner (`npm test`, 2026-12-03)') is verified by the run, not read back from the prose.",
+      "claim": "928 tests pass on Node's built-in test runner, the count docs/ROADMAP.md records for `npm test`.",
+      "value": "928",
+      "metric": "passing node:test cases (# tests 928 / # pass 928 / # fail 0)",
+      "method": "npm test → node --require ./test/setup-env.cjs --test test/*.test.js, and the TAP summary is asserted. The roadmap sentence ('928 tests on Node's built-in runner (`npm test`, 2026-12-03)') is verified by the run, not read back from the prose.",
       "repro": "npm test 2>&1 | grep -E '^[#ℹ] (tests|pass|fail)'",
       "evidence": "docs/ROADMAP.md",
       "as_of": "2026-12-03",
@@ -102,8 +102,8 @@
         "cmd": "npm test 2>&1 | grep -E '^[#ℹ] (tests|pass|fail)'",
         "expect": {
           "contains": [
-            "tests 922",
-            "pass 922",
+            "tests 928",
+            "pass 928",
             "fail 0"
           ]
         },
@@ -113,7 +113,7 @@
     {
       "id": "demo-pages-workflow",
       "claim": "Two GitHub Actions workflows: pages.yml builds the demo (VITE_DEMO=1) and deploys it to GitHub Pages; test.yml runs the tests, generated-bundle drift check, vendor pins and claims on pull requests and pushes to master, with jobs split by changed paths.",
-      "value": "2 workflows · pages: 2 jobs (build, deploy) · test: 5 jobs (changes, test, generated, vendor, android) · Node 22",
+      "value": "2 workflows · pages: 2 jobs (build, deploy) · test: 6 jobs (changes, test, generated, vendor, android, docs) · Node 22",
       "metric": "workflow files present, jobs, node-version and whether the demo build runs",
       "method": "The workflow directory is listed; pages.yml and test.yml are parsed: jobs under jobs:, triggers under on:, branches, node-version, whether a VITE_DEMO=1 demo build is present and whether test.yml runs npm test, the generated-file diff, vendor pins and claims. The README and usage reference must describe both workflows.",
       "repro": "node scripts/claims-receipts.mjs demo-pages-workflow",
@@ -122,7 +122,7 @@
       "check": {
         "cmd": "node scripts/claims-receipts.mjs demo-pages-workflow",
         "expect": {
-          "equals": "2 workflow (pages.yml, test.yml) · pages: 2 job (build, deploy) on Node 22 · demo build: yes · on push, workflow_dispatch of master · test: 5 job (changes, test, generated, vendor, android) on Node 22"
+          "equals": "2 workflow (pages.yml, test.yml) · pages: 2 job (build, deploy) on Node 22 · demo build: yes · on push, workflow_dispatch of master · test: 6 job (changes, test, generated, vendor, android, docs) on Node 22"
         },
         "timeout": 60
       }

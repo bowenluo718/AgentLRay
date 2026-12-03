@@ -22,3 +22,18 @@ test('matchExpectation：缺少 expect 规则视为失败', async () => {
   assert.match(matchExpectation('x', null), /缺失/);
   assert.match(matchExpectation('x', {}), /既无 equals 也无 contains/);
 });
+
+test('extractTapSummary：只保留 tests/pass/fail 汇总行', async () => {
+  const { extractTapSummary } = await load();
+  const text = ['✔ some test', 'ℹ tests 922', 'ℹ suites 37', 'ℹ pass 922', 'ℹ fail 0', 'trailing'].join('\n');
+  assert.equal(extractTapSummary(text), 'ℹ tests 922\nℹ pass 922\nℹ fail 0');
+});
+
+test('parseArgs：--skip / --only / --stdout-file', async () => {
+  const { parseArgs } = await load();
+  const args = parseArgs(['--skip', 'a,b', '--only', 'test-count', '--stdout-file', '/tmp/tap.log']);
+  assert.deepEqual([...args.skip], ['a', 'b']);
+  assert.deepEqual([...args.only], ['test-count']);
+  assert.equal(args.stdoutFile, '/tmp/tap.log');
+  assert.equal(parseArgs([]).only, null);
+});

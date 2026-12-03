@@ -25,6 +25,7 @@ jobs:
       frontend: ${{ steps.filter.outputs.frontend }}
       vendor: ${{ steps.filter.outputs.vendor }}
       android: ${{ steps.filter.outputs.android }}
+      docs: ${{ steps.filter.outputs.docs }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -45,6 +46,13 @@ jobs:
               - 'lib/dsh/vendor/**'
             android:
               - 'android/**'
+            docs:
+              - 'docs/**'
+              - 'README.md'
+              - 'README.zh-CN.md'
+              - 'AGENTS.md'
+              - 'claims.json'
+              - '.github/workflows/**'
 
   test:
     needs: changes
@@ -60,9 +68,14 @@ jobs:
           node-version: 22
           cache: npm
       - name: 安装根依赖
-        run: npm ci
+        run: npm ci --ignore-scripts
       - name: 运行测试（Node 内置 runner）
-        run: npm test
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee "$RUNNER_TEMP/npm-test.log"
+      - name: 校验 test-count claim（不重跑测试）
+        if: always()
+        run: node scripts/verify-claims.mjs --only test-count --stdout-file "$RUNNER_TEMP/npm-test.log"
 
   generated:
     needs: changes
@@ -78,7 +91,7 @@ jobs:
           node-version: 22
           cache: npm
       - name: 安装根依赖
-        run: npm ci
+        run: npm ci --ignore-scripts
       - name: 安装前端依赖
         working-directory: frontend
         run: npm ci
@@ -104,11 +117,11 @@ jobs:
           node-version: 22
           cache: npm
       - name: 安装根依赖（tsc）
-        run: npm ci
+        run: npm ci --ignore-scripts
       - name: src/ 哈希 pin 校验
         run: node scripts/verify-vendor.mjs --check
       - name: 重新编译 vendor（dist/ 不参与哈希）
-        run: npx tsc -p lib/dsh/vendor/tsconfig.json
+        run: npx tsc -p lib/dsh/vendor/tsconfig.json --noCheck
       - name: dist/ 必须与 src/ 同步
         run: git diff --exit-code -- lib/dsh/vendor/dist
 
@@ -123,10 +136,34 @@ jobs:
           node-version: 22
           cache: npm
       - name: 安装根依赖
-        run: npm ci
-      - name: Android 构建脚本契约测试
-        run: node --require ./test/setup-env.cjs --test test/android-build.test.js
+        run: npm ci --ignore-scripts
+      - name: Android 构建脚本与占位页契约测试
+        run: node --require ./test/setup-env.cjs --test test/android-build.test.js test/thin-android-guards.test.js
       - name: Shell 语法检查
         run: |
           bash -n android/scripts/build-apk.sh
           bash -n android/scripts/build-rootfs.sh
+
+  # 文档/公开数字：README、usage、ROADMAP、claims.json 的编辑面。只跑 claims 复算，
+  # 不构建前端、不跑全量测试；test-count 由 test job 在同一份日志上校验。
+  docs:
+    needs: changes
+    if: >-
+      needs.changes.outputs.docs == 'true' ||
+      needs.changes.outputs.backend == 'true' ||
+      needs.changes.outputs.frontend == 'true' ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: 安装根依赖
+        run: npm ci --ignore-scripts
+      - name: 安装前端依赖（ledger-fields 收据需要 esbuild）
+        working-directory: frontend
+        run: npm ci
+      - name: claims 复算
+        run: node scripts/verify-claims.mjs --skip test-count

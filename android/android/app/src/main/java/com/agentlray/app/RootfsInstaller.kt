@@ -120,19 +120,14 @@ class RootfsInstaller(
             )
         }
         if (!isReady(appDir, version, File(appDir, THIN_SERVER_REL))) {
-            if (isAppUpgradePending(version)) {
-                // F-1：上一轮 app 层升级已完成全部 rename、只差收尾（杀进程在收尾之前）。
-                // 此时 app/ 已是目标版本内容，直接收尾，不重解 5MB+ 的 app-bundle。
-                finishAppUpgrade(version)
-            } else {
-                extractLayer(
-                    target = appDir,
-                    versionMarker = File(appDir, ".version"),
-                    version = version,
-                    assetNames = listOf("app-bundle.tgz", "app.manifest.json"),
-                    journalTarget = appDir,
-                )
-            }
+            // 中断的升级已由入口的 recoverAppUpgrade() 收尾；这里只做正常解压。
+            extractLayer(
+                target = appDir,
+                versionMarker = File(appDir, ".version"),
+                version = version,
+                assetNames = listOf("app-bundle.tgz", "app.manifest.json"),
+                journalTarget = appDir,
+            )
         }
         // bind target 预创建（PRoot -b 目标必须存在；见 §4.2）。
         File(rootfsDir, "opt/agentlray").mkdirs()
@@ -230,7 +225,7 @@ class RootfsInstaller(
             versionMarker.writeText(version)
             logger("运行时层就绪：${target.name}（$entries 条目）")
             // 版本标记已写；journal 由 finishAppUpgrade 清理（它同时覆盖 F-1 恢复路径）。
-            if (journalTarget != null) finishAppUpgrade(version)
+            if (journalTarget != null) finishAppUpgrade(version, recovered = false)
         } catch (e: Exception) {
             Log.e(TAG, "解压失败：$tarName", e)
             logger("解压失败 $tarName：${e.message}")
@@ -280,16 +275,11 @@ class RootfsInstaller(
         File(File(filesDir, "runtime"), "app-upgrade.json.tmp").delete()
     }
 
-    private fun isAppUpgradePending(version: String): Boolean {
-        val (phase, journalVersion) = readJournal() ?: return false
-        return phase == APP_PHASE_UPGRADE && journalVersion == version
-    }
-
-    private fun finishAppUpgrade(version: String) {
+    private fun finishAppUpgrade(version: String, recovered: Boolean) {
         val appDir = File(filesDir, "app")
         File(appDir, ".version").apply { parentFile?.mkdirs() }.writeText(version)
         clearJournal()
-        logger("app upgrade recovered（${version}）")
+        logger(if (recovered) "app upgrade recovered（${version}）" else "app upgrade done（${version}）")
     }
 
     /** 启动前恢复中断的 app 层升级（F-1）。只处理 phase=upgrade 的残留。 */
@@ -314,9 +304,9 @@ class RootfsInstaller(
         if (File(tmp, THIN_SERVER_REL).isFile) {
             logger("app upgrade recovered：继续完成替换")
             replaceDirectory(tmp, appDir)
-            finishAppUpgrade(version)
+            finishAppUpgrade(version, recovered = true)
         } else if (File(appDir, THIN_SERVER_REL).isFile) {
-            finishAppUpgrade(version)
+            finishAppUpgrade(version, recovered = true)
         } else {
             logger("app upgrade recovered：app 与临时目录均不完整，重新解压")
             clearJournal()

@@ -49,7 +49,7 @@ function main() {
   const explicit = versionFlag >= 0 ? args[versionFlag + 1] : null;
   const versionName = explicit || versionNameFromGradle();
   if (!versionName) {
-    process.stderr.write('无法解析 versionName：请用 --version <x.y.z> 指定，或在 build.gradle 中声明 versionName。\n');
+    process.stderr.write('无法解析 versionName：请用 --version <x.y.z> 指定，或在 build.gradle 中声明 APP_VERSION_NAME。\n');
     process.exitCode = 2;
     return;
   }

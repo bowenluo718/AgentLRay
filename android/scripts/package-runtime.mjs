@@ -13,9 +13,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+/** 是否 GNU tar（确定性参数 --sort/--mtime/--owner 只在 GNU tar 上可用）。 */
+function hasGnuTar() {
+  const res = spawnSync('tar', ['--version'], { encoding: 'utf8' });
+  return res.status === 0 && /GNU tar/.test(res.stdout || '');
+}
+
 /** 压缩目录为 .tgz（先 tar 后 gzip；Android 内置 GZIPInputStream，零原生依赖）。
  *  说明：原设计用 .tgz + zstd-jni，但 zstd-jni 无 Android ABI 分类器（linux_aarch64 为
- *  glibc，bionic 无法加载），故按 design「解压兼容性兜底」改用 gzip。 */
+ *  glibc，bionic 无法加载），故按 design「解压兼容性兜底」改用 gzip。
+ *
+ *  可复现（H-4）：GNU tar 下固定排序、mtime、owner/group；gzip 用 `-n` 去掉文件名与
+ *  时间戳。同内容两次构建得到相同 sha256。非 GNU tar 环境退回普通 tar（仅提示）。 */
 export function compressRuntime(srcDir, outFile) {
   if (!fs.existsSync(path.join(srcDir))) {
     throw new Error(`源目录不存在：${srcDir}`);
@@ -23,14 +32,26 @@ export function compressRuntime(srcDir, outFile) {
   fs.mkdirSync(path.dirname(outFile), { recursive: true });
   const tmpTar = `${outFile}.tmp.tar`;
   // 1) tar（不依赖 GNU tar 扩展，兼容 busybox/toybox tar）
-  const tarRes = spawnSync('tar', ['-cf', tmpTar, '-C', srcDir, '.'], { stdio: 'inherit' });
+  const deterministic = hasGnuTar();
+  const tarArgs = deterministic
+    ? ['--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--numeric-owner', '-cf', tmpTar, '-C', srcDir, '.']
+    : ['-cf', tmpTar, '-C', srcDir, '.'];
+  if (!deterministic) {
+    console.warn('⚠ 未检测到 GNU tar：无法固定 mtime/owner，产物哈希可能不可复现');
+  }
+  const tarRes = spawnSync('tar', tarArgs, { stdio: 'inherit' });
   if (tarRes.status !== 0) {
     throw new Error(`tar 打包失败（status=${tarRes.status}）`);
   }
   try {
     if (fs.existsSync(outFile)) fs.rmSync(outFile, { force: true });
-    // 2) gzip 压缩（-9 最高压缩；-f 覆盖；生成 <tmpTar>.gz 后改名为目标）
-    const gzRes = spawnSync('gzip', ['-9', '-f', tmpTar], { stdio: 'inherit' });
+    // 2) gzip 压缩（-9 最高压缩；-n 去掉文件名/时间戳；-f 覆盖）。
+    let gzRes = spawnSync('gzip', ['-9', '-n', '-f', tmpTar], { stdio: 'inherit' });
+    if (gzRes.status !== 0 && fs.existsSync(tmpTar)) {
+      // 少数 gzip 实现不支持 -n：退回普通压缩（哈希不再可复现）。
+      console.warn('⚠ gzip 不支持 -n，退回普通压缩：产物哈希可能不可复现');
+      gzRes = spawnSync('gzip', ['-9', '-f', tmpTar], { stdio: 'inherit' });
+    }
     if (gzRes.status !== 0) {
       throw new Error(`gzip 压缩失败（status=${gzRes.status}）`);
     }

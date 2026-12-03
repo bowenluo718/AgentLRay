@@ -80,7 +80,8 @@ Exit 0: 成功（validate 指校验通过且会话可读）。Exit 1: 参数/运
 `;
 
 function errorDocument(code, message, path) {
-  return { schemaVersion: 1, kind: 'error', error: { code, message, ...(path ? { path } : {}) } };
+  // path 为 JSON Pointer：根对象是空字符串 ''，必须输出（不能因 falsy 丢弃）。
+  return { schemaVersion: 1, kind: 'error', error: { code, message, ...(path === undefined ? {} : { path }) } };
 }
 
 function emitError(json, message, code = 'usage', help = false, path = undefined) {
