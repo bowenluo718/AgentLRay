@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/bowenluo718/AgentLRay/schema/platform-adapter.schema.json",
+  "title": "AgentLRay platform adapter",
+  "description": "平台适配器导出对象的机器可读契约。加载器（lib/platforms/loader.js）在 require 期对每个适配器执行同一套校验；本文件是字段与错误码的单一文档来源，CI 用 test/adapter-schema.test.js 校验它与加载器常量一致。注意：适配器是 CommonJS 模块，函数字段在 JSON Schema 中以 type: \"function\" 描述（JSON Schema 本身无法表达函数），实际校验由加载器完成。",
+  "type": "object",
+  "required": ["id", "label", "defaultDir", "getSession"],
+  "additionalProperties": true,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "description": "平台 id：小写字母/数字开头，仅小写字母、数字、连字符；与同 id 适配器冲突时需先声明替代（platform replace）。"
+    },
+    "label": {
+      "type": "string",
+      "description": "展示名称（如 \"Claude Code\"）。"
+    },
+    "defaultDir": {
+      "type": "function",
+      "description": "返回平台默认日志目录（绝对路径）。"
+    },
+    "getSession": {
+      "type": "function",
+      "description": "读取单个会话并返回归一化消息；必需。"
+    },
+    "list": {
+      "type": ["function", "null"],
+      "description": "列出会话摘要；可为 null（如 openclaw 只提供 getSession）。"
+    },
+    "find": {
+      "type": ["function", "null"],
+      "description": "按 id 定位会话文件/记录。"
+    },
+    "parse": {
+      "type": ["function", "null"],
+      "description": "解析单个日志文件；SQLite 型平台（hermes）为 null。"
+    },
+    "collectFiles": {
+      "type": "function",
+      "description": "收集某 agent/目录下的日志文件。"
+    },
+    "watchParse": {
+      "type": "function",
+      "description": "SSE 实时尾随时解析新增记录。"
+    },
+    "needsAgent": {
+      "type": "boolean",
+      "description": "会话是否按 agent 分组（如 OpenClaw 多 agent）。"
+    },
+    "listForAgent": { "type": "function" },
+    "listAllAgents": { "type": "function" },
+    "listAgents": { "type": "function" },
+    "listChildren": { "type": "function" },
+    "getChild": { "type": "function" },
+    "spawnMap": { "type": "function" },
+    "spawnTree": { "type": "function" },
+    "watch": { "type": "function" },
+    "search": { "type": "function" },
+    "searchFile": { "type": "function" },
+    "computeInsights": { "type": "function" },
+    "insightsScanFile": { "type": "function" },
+    "extractPrompts": { "type": "function" },
+    "extractPromptsFromFile": { "type": "function" },
+    "computeToolAudit": { "type": "function" },
+    "scanToolAuditFile": { "type": "function" },
+    "inspect": { "type": ["object", "boolean"] },
+    "resume": {
+      "type": "object",
+      "description": "续聊契约：{ bin: string, args(id, opts) => string[] }。",
+      "required": ["bin", "args"],
+      "properties": {
+        "bin": { "type": "string" },
+        "args": { "type": "function" }
+      }
+    },
+    "create": {
+      "type": "object",
+      "description": "新建会话契约：{ bin: string, args(opts) => string[] }。",
+      "required": ["bin", "args"],
+      "properties": {
+        "bin": { "type": "string" },
+        "args": { "type": "function" }
+      }
+    },
+    "resumeHooks": { "type": "object" },
+    "execSpawn": {
+      "type": "object",
+      "description": "声明可作为外部 exec 子命令目标：{ commands: string[] }。",
+      "required": ["commands"],
+      "properties": {
+        "commands": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "configuredUnused": { "type": "function" }
+  },
+  "$defs": {
+    "errorCodes": {
+      "description": "加载器校验失败时返回的稳定错误码（与 lib/platforms/loader.js 的 ADAPTER_ERROR 一致）。",
+      "type": "object",
+      "properties": {
+        "platform.adapter.notObject": { "const": "/" },
+        "platform.adapter.invalidId": { "const": "/id" },
+        "platform.adapter.missingFunction": { "const": "/<functionName>" },
+        "platform.adapter.invalidLabel": { "const": "/label" },
+        "platform.adapter.idConflict": { "const": "/id" }
+      }
+    }
+  }
+}

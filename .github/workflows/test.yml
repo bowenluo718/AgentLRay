@@ -1,0 +1,132 @@
+name: Test
+
+# PR / master 的测试与生成物门禁（批次四 H-1）。
+# 与 pages.yml 分工：本工作流不部署，只验证；Pages 仍由 pages.yml 构建 demo。
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # 按改动面分流：文档-only 的 PR 不跑测试；vendor / android 各自独立 job。
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      vendor: ${{ steps.filter.outputs.vendor }}
+      android: ${{ steps.filter.outputs.android }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            backend:
+              - 'lib/**'
+              - 'bin/**'
+              - 'server.js'
+              - 'package.json'
+              - 'package-lock.json'
+              - 'test/**'
+              - 'scripts/**'
+            frontend:
+              - 'frontend/**'
+            vendor:
+              - 'lib/dsh/vendor/**'
+            android:
+              - 'android/**'
+
+  test:
+    needs: changes
+    if: >-
+      needs.changes.outputs.backend == 'true' ||
+      needs.changes.outputs.frontend == 'true' ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: 安装根依赖
+        run: npm ci
+      - name: 运行测试（Node 内置 runner）
+        run: npm test
+
+  generated:
+    needs: changes
+    if: >-
+      needs.changes.outputs.backend == 'true' ||
+      needs.changes.outputs.frontend == 'true' ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: 安装根依赖
+        run: npm ci
+      - name: 安装前端依赖
+        working-directory: frontend
+        run: npm ci
+      - name: 构建前端与诊断规则包
+        run: npm run build:ui
+      - name: 诊断规则生成物漂移检查
+        run: node scripts/build-diagnostics.mjs --check
+      - name: 前端类型检查
+        run: npx tsc -b frontend
+      - name: claims 复算（test-count 已由 test job 覆盖）
+        run: node scripts/verify-claims.mjs --skip test-count
+      - name: 生成物必须与提交一致
+        run: git diff --exit-code
+
+  vendor:
+    needs: changes
+    if: needs.changes.outputs.vendor == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: 安装根依赖（tsc）
+        run: npm ci
+      - name: src/ 哈希 pin 校验
+        run: node scripts/verify-vendor.mjs --check
+      - name: 重新编译 vendor（dist/ 不参与哈希）
+        run: npx tsc -p lib/dsh/vendor/tsconfig.json
+      - name: dist/ 必须与 src/ 同步
+        run: git diff --exit-code -- lib/dsh/vendor/dist
+
+  android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: 安装根依赖
+        run: npm ci
+      - name: Android 构建脚本契约测试
+        run: node --require ./test/setup-env.cjs --test test/android-build.test.js
+      - name: Shell 语法检查
+        run: |
+          bash -n android/scripts/build-apk.sh
+          bash -n android/scripts/build-rootfs.sh

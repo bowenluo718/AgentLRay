@@ -15,10 +15,22 @@
 set -euo pipefail
 
 ABI="${1:-arm64}"
+UPDATE_LOCK=0
+for arg in "${@:2}"; do
+  case "$arg" in
+    --update-lock) UPDATE_LOCK=1 ;;
+    -h|--help)
+      echo "用法：$0 <arm64|x86_64> [--update-lock]"
+      echo "  --update-lock  重新生成 android/scripts/rootfs-lock.json（deb 版本 + Node 哈希）"
+      exit 0
+      ;;
+    *) echo "未知参数：$arg（见 --help）" >&2; exit 2 ;;
+  esac
+done
 case "$ABI" in
   arm64)   DEB_ARCH="arm64"; NODE_ARCH="arm64";;
   x86_64)  DEB_ARCH="amd64"; NODE_ARCH="x64";;
-  *) echo "用法：$0 <arm64|x86_64>"; exit 2;;
+  *) echo "用法：$0 <arm64|x86_64> [--update-lock]"; exit 2;;
 esac
 
 NODE_VERSION="${NODE_VERSION:-22.15.0}"   # ≥22.15：Node 22 LTS；可覆盖为 24.x
@@ -42,6 +54,34 @@ debootstrap --arch="$DEB_ARCH" --variant=minbase "$UBUNTU_SUITE" "$ROOTFS" "$MIR
 chroot "$ROOTFS" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get update
 chroot "$ROOTFS" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
   libstdc++6 ca-certificates tzdata
+
+# 2.1) 构建可复现（H-4）：记录本次 deb 版本与下载缓存哈希；已有 lock 时先比对。
+LOCK_FILE="$REPO_ROOT/android/scripts/rootfs-lock.json"
+chroot "$ROOTFS" dpkg-query -W -f='${Package}\t${Version}\n' | sort > "$BUILD_DIR/packages.actual"
+if [ -f "$LOCK_FILE" ] && [ "$UPDATE_LOCK" -eq 0 ]; then
+  if ! node -e '
+    const fs = require("fs");
+    const lock = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    const actual = new Set(fs.readFileSync(process.argv[2], "utf8").split("\n").filter(Boolean));
+    const drift = (lock.packages || [])
+      .map((p) => `${p.name}\t${p.version}`)
+      .filter((line) => !actual.has(line));
+    if (drift.length) {
+      console.error(`deb 版本与 ${process.argv[1]} 不一致：`);
+      for (const line of drift.slice(0, 20)) console.error(`  ${line}`);
+      process.exit(1);
+    }
+  ' "$LOCK_FILE" "$BUILD_DIR/packages.actual"; then
+    die "rootfs deb 版本漂移（镜像内容已变）。确认后运行：$0 $ABI --update-lock"
+  fi
+  echo "  deb 版本与 lock 一致：$(basename "$LOCK_FILE")"
+fi
+# 下载缓存中保留的 deb 逐个哈希，作为 SHA256SUMS pin 的可复算来源。
+DEB_SUMS="$BUILD_DIR/debs.sha256"
+: > "$DEB_SUMS"
+if [ -d "$ROOTFS/var/cache/apt/archives" ]; then
+  ( cd "$ROOTFS/var/cache/apt/archives" && sha256sum -- *.deb 2>/dev/null || true ) > "$DEB_SUMS"
+fi
 chroot "$ROOTFS" apt-get clean
 rm -rf "$ROOTFS/var/lib/apt/lists/"*
 
@@ -52,6 +92,34 @@ echo "==> 下载 $NODE_URL"
 curl -fsSL "$NODE_URL" -o "$BUILD_DIR/$NODE_TAR"
 NODE_SHA="$(sha256sum "$BUILD_DIR/$NODE_TAR" | awk '{print $1}')"
 echo "    node tarball sha256=$NODE_SHA"
+
+# 3.1) baseId（F-2）：只由 rootfs 输入推导，不含 app 版本号。
+BASE_ID="$(node "$REPO_ROOT/android/scripts/rootfs-base-id.mjs" \
+  --abi "$ABI" --suite "$UBUNTU_SUITE" --mirror "$MIRROR" \
+  --packages "libstdc++6,ca-certificates,tzdata" \
+  --node "$NODE_VERSION" --node-sha256 "$NODE_SHA")"
+echo "    baseId=$BASE_ID"
+
+# 3.2) 写入/更新 deb 锁（H-4）。锁只记录版本与 Node 哈希，不记录构建时间。
+if [ "$UPDATE_LOCK" -eq 1 ] || [ ! -f "$LOCK_FILE" ]; then
+  node -e '
+    const fs = require("fs");
+    const rows = fs.readFileSync(process.argv[1], "utf8").split("\n").filter(Boolean).map((line) => {
+      const [name, version] = line.split("\t");
+      return { name, version };
+    });
+    const debs = fs.readFileSync(process.argv[2], "utf8").split("\n").filter(Boolean).map((line) => {
+      const [sha256, file] = line.trim().split(/\s+/);
+      return { file, sha256 };
+    });
+    fs.writeFileSync(process.argv[3], `${JSON.stringify({
+      suite: process.argv[4], mirror: process.argv[5], nodeVersion: process.argv[6],
+      nodeSha256: process.argv[7], packages: rows, debs,
+    }, null, 2)}\n`);
+  ' "$BUILD_DIR/packages.actual" "$DEB_SUMS" "$LOCK_FILE" \
+    "$UBUNTU_SUITE" "$MIRROR" "$NODE_VERSION" "$NODE_SHA"
+  echo "  已写入 deb 锁：$LOCK_FILE"
+fi
 tar -xJf "$BUILD_DIR/$NODE_TAR" -C "$ROOTFS/usr/local" --strip-components=1
 
 # 4) 预创建 bind target（§4.2：-b 目标必须存在）
@@ -77,10 +145,21 @@ cat "$BUILD_DIR/ldd-node.txt"
 
 # 6) 打包（tar + gzip；manifest sha256 供 RootfsInstaller 校验）
 mkdir -p "$ASSETS"
+INPUTS_JSON="$BUILD_DIR/inputs.json"
+node -e '
+  const fs = require("fs");
+  fs.writeFileSync(process.argv[1], `${JSON.stringify({
+    abi: process.argv[2], suite: process.argv[3], mirror: process.argv[4],
+    packages: process.argv[5].split(","), nodeVersion: process.argv[6],
+    nodeSha256: process.argv[7], baseId: process.argv[8],
+  }, null, 2)}\n`);
+' "$INPUTS_JSON" "$ABI" "$UBUNTU_SUITE" "$MIRROR" "libstdc++6,ca-certificates,tzdata" "$NODE_VERSION" "$NODE_SHA" "$BASE_ID"
 node "$REPO_ROOT/android/scripts/package-runtime.mjs" \
   --src "$ROOTFS" \
   --out "$ASSETS/rootfs-${ABI}.tgz" \
   --manifest "$ASSETS/rootfs-${ABI}.manifest.json" \
+  --inputs "$INPUTS_JSON" \
+  --base-id "$BASE_ID" \
   --version "node${NODE_VERSION}-${UBUNTU_SUITE}-${ABI}"
 
 echo "==> 完成：$ASSETS/rootfs-${ABI}.tgz"

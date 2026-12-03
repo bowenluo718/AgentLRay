@@ -7,11 +7,26 @@
 apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.android'
 
+// 唯一人工维护的版本号（G-1）：改这里即可；versionCode 由下方 versionCodeOf 自动推导。
+// 也可用 `-PversionName=x.y.z` 临时覆盖（build-apk.sh 不传，保持单一真源）。
+def APP_VERSION_NAME = "0.1.1"
+
 // 正式签名经环境变量/ gradle 属性注入（keystore 不入库，design §6.4）：
 //   AGENTLRAY_KEYSTORE / AGENTLRAY_KEYSTORE_PASSWORD / AGENTLRAY_KEY_ALIAS / AGENTLRAY_KEY_PASSWORD
 // 或 -PagentlrayKeystore=... 等。未配置时 release 退回 debug 签名（仅本地冒烟）。
 def releaseStoreFile = System.getenv("AGENTLRAY_KEYSTORE") ?: project.findProperty("agentlrayKeystore")
 def hasReleaseSigning = releaseStoreFile != null
+
+// 版本号（G-1）：APP_VERSION_NAME 是唯一人工维护的版本字段；versionCode 由
+// android/scripts/version-code.mjs 按语义化版本推导（major*1000000 + minor*1000 + patch，
+// 如 0.1.1 → 1001）。此处内联同一算法，保证不经 build-apk.sh 直接 Gradle 构建时也一致。
+def versionCodeOf = { String name ->
+    def parts = name.tokenize(".-+").take(3).collect { it.isInteger() ? it.toInteger() : 0 }
+    while (parts.size() < 3) parts << 0
+    return parts[0] * 1000000 + parts[1] * 1000 + parts[2]
+}
+def appVersionName = (project.findProperty("versionName") ?: APP_VERSION_NAME).toString()
+def appVersionCode = versionCodeOf(appVersionName)
 
 android {
     namespace "com.agentlray.app"
@@ -21,8 +36,8 @@ android {
         applicationId "com.agentlray.app"
         minSdk rootProject.ext.minSdkVersion
         targetSdk rootProject.ext.targetSdkVersion
-        versionCode 2
-        versionName "0.1.1"
+        versionCode appVersionCode
+        versionName appVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         // 仅 arm64-v8a（Node 官方 arm64 构建一致）；x86_64 仅模拟器需独立 rootfs（§6.1）。
         ndk {
@@ -31,12 +46,20 @@ android {
     }
 
     signingConfigs {
+        // G-1 签名清单：显式开启 v2/v3（APK Signature Scheme），apksigner verify 两者为 true
+        // 才发布。v1（JAR 签名）不启用：minSdk 26 只认 v2+，AGP 在 minSdk ≥ 24 时也默认不签 v1。
+        debug {
+            enableV2Signing true
+            enableV3Signing true
+        }
         if (hasReleaseSigning) {
             release {
                 storeFile file(releaseStoreFile)
                 storePassword System.getenv("AGENTLRAY_KEYSTORE_PASSWORD") ?: project.findProperty("agentlrayKeystorePassword")
                 keyAlias System.getenv("AGENTLRAY_KEY_ALIAS") ?: project.findProperty("agentlrayKeyAlias")
                 keyPassword System.getenv("AGENTLRAY_KEY_PASSWORD") ?: project.findProperty("agentlrayKeyPassword")
+                enableV2Signing true
+                enableV3Signing true
             }
         }
     }

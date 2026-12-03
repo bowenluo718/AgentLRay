@@ -531,15 +531,17 @@ JSONL 只推进到最后一个完整行；dsh zstd 解压每个完整新帧并�
 ## 17. 测试
 
 测试用 Node 内置运行器（`npm test` = `node --require ./test/setup-env.cjs --test
-test/*.test.js`，无额外依赖；当前 57 个 `*.test.js`）。`test/setup-env.cjs` 注入空的
+test/*.test.js`，无额外依赖；当前 79 个 `*.test.js`）。`test/setup-env.cjs` 注入空的
 用户平台目录并注册 `@agentlray/shared` 别名，但**不**改 `HOME`/`AGENTLRAY_HOME`——
 各测试自建隔离家目录（`test/fixtures/home` 一次性副本），绝不读写真实日志。测试覆盖
 注册表/加载器、各平台适配器、状态、设置/密钥、多主机（hosts/transport/proxy/inbound/
 dsh）、诊断规则与生成包一致性、CLI、Windows 兼容等。
 
-仓库内 `.github/workflows/pages.yml` 仅在推送到 master 时构建 GitHub Pages demo
-（`build-demo-fixtures` + `VITE_DEMO=1`），**不跑测试**；测试在本地/CI 以 `npm test`
-执行。诊断规则在 TS 源码与生成 CJS 包之间交叉校验，保证 CLI 与 UI 一致。
+仓库内有两个 GitHub Actions 工作流：`.github/workflows/pages.yml` 在推送到 master 时
+构建 GitHub Pages demo（`build-demo-fixtures` + `VITE_DEMO=1`）；`.github/workflows/test.yml`
+在 PR 与 master 推送时运行 `npm test`、生成物漂移检查、前端类型检查、claims 复算，以及
+改动 vendor 时的 pin 校验与「重编译后 diff `lib/dsh/vendor/dist`」，job 按改动面分流。
+诊断规则在 TS 源码与生成 CJS 包之间交叉校验，保证 CLI 与 UI 一致。
 
 ## 18. 关键架构决策（小结）
 

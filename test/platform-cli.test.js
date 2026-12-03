@@ -245,18 +245,20 @@ test('platform validate 坏文件：缺 label / 缺必需函数 / id 非法 / �
   );
 
   const cases = [
-    [noLabel, /label 必须是字符串/],
-    [noFn, /缺少必需函数 getSession/],
-    [badId, /id 不合法/],
-    [path.join(tmpHome, 'does-not-exist.js'), /不存在/],
+    [noLabel, /label 必须是字符串/, 'platform.adapter.invalidLabel', '/label'],
+    [noFn, /缺少必需函数 getSession/, 'platform.adapter.missingFunction', '/getSession'],
+    [badId, /id 不合法/, 'platform.adapter.invalidId', '/id'],
+    [path.join(tmpHome, 'does-not-exist.js'), /不存在/, 'validate', undefined],
   ];
-  for (const [file, expected] of cases) {
+  for (const [file, expected, code, pointer] of cases) {
     const res = runCli(tmpHome, ['platform', 'validate', file, '--json']);
     assert.equal(res.status, 1, `${file} 应 exit 1，实际 ${res.status}`);
     const data = JSON.parse(res.stdout);
     assert.equal(data.schemaVersion, 1);
     assert.equal(data.kind, 'error');
-    assert.equal(data.error.code, 'validate');
+    assert.equal(data.error.code, code, `${file} 应携带稳定错误码`);
+    if (pointer) assert.equal(data.error.path, pointer, `${file} 应携带 JSON Pointer`);
+    else assert.equal('path' in data.error, false, '非结构错误不应携带 path');
     assert.match(data.error.message, expected, `${file} 错误信息应含原因`);
   }
 });
@@ -294,7 +296,8 @@ test('platform validate 与加载器同口径：同 id 未声明替代拒绝，�
 
   const rejected = runCli(tmpHome, ['platform', 'validate', file, '--json']);
   assert.equal(rejected.status, 1, '未声明替代时应拒绝同 id');
-  assert.equal(JSON.parse(rejected.stdout).error.code, 'validate');
+  assert.equal(JSON.parse(rejected.stdout).error.code, 'platform.adapter.idConflict');
+  assert.equal(JSON.parse(rejected.stdout).error.path, '/id');
   assert.match(JSON.parse(rejected.stdout).error.message, /id 已被占用/);
 
   const home = settingsHome({ platforms: { replaced: ['codex'] } });

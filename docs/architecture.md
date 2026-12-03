@@ -647,7 +647,7 @@ truncated below the offset, the route falls back to a full read.
 
 Tests use Node's built-in runner (`npm test` = `node --require
 ./test/setup-env.cjs --test test/*.test.js`, no extra dependencies; currently 57
-`*.test.js` files). `test/setup-env.cjs` injects an empty user-platform directory
+`*.test.js` files, currently 79). `test/setup-env.cjs` injects an empty user-platform directory
 and registers the `@agentlray/shared` alias, but does **not** change
 `HOME`/`AGENTLRAY_HOME` — each test builds its own isolated home (a throwaway copy
 of `test/fixtures/home`), so real logs are never touched. Coverage spans the
@@ -655,10 +655,7 @@ registry/loader, every platform adapter, status, settings/secret, multi-host
 (hosts/transport/proxy/inbound/dsh), diagnostic rules and the generated bundle,
 the CLI, and Windows compatibility.
 
-The repository's `.github/workflows/pages.yml` only builds the GitHub Pages demo
-on push to master (`build-demo-fixtures` + `VITE_DEMO=1`); it does **not** run
-tests. Tests run locally/CI via `npm test`. Diagnostic rules are cross-checked
-between the TS source and the generated CJS bundle so CLI and UI agree.
+Two GitHub Actions workflows: `.github/workflows/pages.yml` builds the GitHub Pages demo on push to master (`build-demo-fixtures` + `VITE_DEMO=1`); `.github/workflows/test.yml` runs `npm test`, the generated-bundle drift check, the frontend type check, claims recomputation and (on vendor changes) the vendor pin check plus a recompile-and-diff of `lib/dsh/vendor/dist`, with jobs split by changed paths. Diagnostic rules are cross-checked between the TS source and the generated CJS bundle so CLI and UI agree.
 
 ## 18. Key architecture decisions (summary)
 

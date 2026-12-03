@@ -129,6 +129,11 @@ echo "  SDK:      $SDK"
 echo "  ABI:      $ABI"
 echo "  构建类型:   $BUILD_TYPE"
 
+# versionCode 由 versionName 推导（G-1）：同一 versionName 稳定，升版本递增。
+VERSION_CODE="$(node "$SCRIPT_DIR/version-code.mjs")" || die "无法从 build.gradle 解析 versionName 并推导 versionCode。
+  → 在 android/android/app/build.gradle 声明 APP_VERSION_NAME = \"x.y.z\"。"
+echo "  versionCode: $VERSION_CODE"
+
 # ---------------------------------------------------------------- 1/5 前端
 if [ "$SKIP_WEB" -eq 0 ]; then
   step "[1/5] 构建前端 dist"
@@ -211,6 +216,51 @@ for entry in \
   "lib/arm64-v8a/libproot-loader.so"; do
   grep -qxF "$entry" <<<"$apk_entries" || die "APK 缺少条目：$entry"
 done
+
+# ---------------------------------------------------------------- 签名校验（G-1）
+# 清单：apksigner verify 的 v2/v3 全为 true（minSdk 26 只认 APK Signature Scheme）；release 构建（已配置正式签名）时
+# 证书 SHA-256 必须与上一次发布一致——用 APKSIGNER_CERT_SHA256 或
+# android/build/last-release-cert.sha256 记录。校验失败不产出 dist/ 产物。
+step "签名校验"
+APK_BUILD_TOOLS="$(find "$SDK/build-tools" -maxdepth 1 -mindepth 1 -type d 2>/dev/null |
+  sort -V | tail -n1)"
+APKSIGNER="$APK_BUILD_TOOLS/apksigner"
+if [ ! -x "$APKSIGNER" ]; then
+  if [ "$BUILD_TYPE" = release ] && [ -n "${AGENTLRAY_KEYSTORE:-}" ]; then
+    die "未找到 apksigner（$APK_BUILD_TOOLS/apksigner），无法校验 release 签名，不产出产物。"
+  fi
+  echo "  ⚠ 未找到 apksigner，跳过签名校验（debug 构建）。"
+else
+  verify_out="$("$APKSIGNER" verify --verbose --print-certs "$APK" 2>&1)" || die "apksigner verify 失败，不产出产物：
+$verify_out"
+  echo "$verify_out" | sed 's/^/    /'
+  for scheme in v2 v3; do
+    grep -qE "Verified using ${scheme} scheme \(.*\): true" <<<"$verify_out" ||
+      die "签名方案 ${scheme} 校验未通过（需 v2/v3 全为 true），不产出产物。"
+  done
+  cert_sha="$(sed -n 's/.*certificate SHA-256 digest: //p' <<<"$verify_out" | head -n1 |
+    tr -d '[:space:]' | tr 'A-F' 'a-f')"
+  [ -n "$cert_sha" ] || die "apksigner 未输出证书 SHA-256，不产出产物。"
+  CERT_RECORD="$ANDROID_ROOT/build/last-release-cert.sha256"
+  EXPECTED_CERT="${APKSIGNER_CERT_SHA256:-}"
+  if [ -z "$EXPECTED_CERT" ] && [ -f "$CERT_RECORD" ]; then
+    EXPECTED_CERT="$(tr -d '[:space:]' < "$CERT_RECORD" | tr 'A-F' 'a-f')"
+  fi
+  if [ -n "$EXPECTED_CERT" ] && [ "$EXPECTED_CERT" != "$cert_sha" ]; then
+    die "签名证书与上一版不一致，不产出产物（期望 $EXPECTED_CERT，实际 $cert_sha）。
+  → 确认签名密钥未被替换；确属换签时删除 $CERT_RECORD 或更新 APKSIGNER_CERT_SHA256。"
+  fi
+  if [ "$BUILD_TYPE" = release ]; then
+    mkdir -p "$(dirname "$CERT_RECORD")"
+    printf '%s\n' "$cert_sha" > "$CERT_RECORD"
+  fi
+  echo "  证书 SHA-256: $cert_sha"
+fi
+
+# ---------------------------------------------------------------- 发布产物
+DIST_DIR="$ANDROID_ROOT/build/dist"
+mkdir -p "$DIST_DIR"
+cp -f "$APK" "$DIST_DIR/agentlray-$VERSION_CODE-$BUILD_TYPE.apk"
 
 printf '\n✔ APK 构建完成：%s\n' "$APK"
 printf '  大小：%s\n' "$(du -h "$APK" | cut -f1)"

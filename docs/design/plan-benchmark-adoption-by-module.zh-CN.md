@@ -7,7 +7,7 @@
   - `docs/.local/analysis-plugharness-go-benchmark.zh-CN.md`（过程稿，未随代码提交；契约机器化 / 漂移自动化 / 失败显式化 / 验证分级化）
   - 本次三轮对标分析：远程连接（relay + ssh + 状态机）、引擎后台常驻、PRoot 打包、鉴权模型、SSE 补拉、i18n、首启时序、发布工程、分享码
 - **排序原则**：**先修直接影响用户使用的功能**（网络稳定性、数据不丢、安全、可解释的失败），工程化门禁类（CI、构建可复现、契约 schema、发布流水线）统一降到 P3，除非它直接堵住功能缺陷。
-- **状态**：🟢 批次一（A-1/A-2/A-3/B-1/C-1）与批次二（A-4/A-5/A-6/D-1/D-2）**已实现**（2026-11-22，分支 `fix/dsh-review-2026-11-22`）；批次三～四仍为计划。进度与代码证据见 [§13](#13-实施进度与代码证据批次一)。
+- **状态**：🟢 批次一（A-1/A-2/A-3/B-1/C-1）、批次二（A-4/A-5/A-6/D-1/D-2）**已实现**（2026-11-22，分支 `fix/dsh-review-2026-11-22`）；批次四（H-1/H-2/H-4/H-3/H-5/G-1）**已实现**（2026-12-03，分支 `feat/benchmark-batch4-2026-12-03`）；批次三（E/F 模块）仍为计划。进度与代码证据见 [§13](#13-实施进度与代码证据批次一)。
 - **文档真源**：本文件（`docs/design/`）为正式副本，随代码提交；`docs/.local/` 保留同名过程稿。
 
 ---
@@ -417,14 +417,17 @@
 4. **E-3** Android 放开 SSH（依赖 E-1）
 5. **E-2** SSH 远端自举（先确认产品需求）
 
-### 批次四：工程化（P3，功能批次完成后）
+### 批次四：工程化（P3，功能批次完成后）✅ 已实现（2026-12-03，分支 `feat/benchmark-batch4-2026-12-03`）
 
-1. **H-1** CI 门禁
-2. **H-2** vendor pin
-3. **H-4** 构建可复现
-4. **H-3** 适配器 schema
-5. **H-5** 契约文档
-6. **G-1** 构建号自动生成
+1. **H-1** CI 门禁 ✅（`.github/workflows/test.yml` + `scripts/verify-claims.mjs`）
+2. **H-2** vendor pin ✅（`lib/dsh/vendor/pins.json` + `scripts/verify-vendor.mjs`）
+3. **H-4** 构建可复现 ✅（deb 锁 + `inputsSha256`/`runtimeVersion`；`gpgv` 签名链待上游仓库元数据提供）
+4. **H-3** 适配器 schema ✅（`schema/platform-adapter.schema.json` + 稳定错误码/JSON Pointer）
+5. **H-5** 契约文档 ✅（`docs/maintenance/`，首篇 `ensure-single-flight-contract.md`）
+6. **G-1** 构建号自动生成 ✅（`android/scripts/version-code.mjs` + apksigner 签名清单）
+
+> **验收状态**：Node 侧全部有自动化用例；Android 侧 `:app:compileDebugKotlin`、`assembleDebug` 与 `build-apk.sh --skip-web` 端到端（versionCode 1001、v2/v3 签名校验、`android/build/dist/` 产物）已用 JDK 21 + SDK 35 验证，
+> 真机安装与断点续解未实测。偏差与证据见 §13.3。
 
 ---
 
@@ -507,3 +510,26 @@
 - 公钥变化 → `KEY_CHANGED` → 「忘记此主机」→ 重连成功；
 - 首启解压进度百分比/剩余时间显示，以及「清除运行时并重装」自救路径；
 - 系统 Data Saver / 后台数据限制下 `blocked=true` 横幅与 `policyLine` 输出。
+
+### 13.3 批次四实施进度（工程化门禁）
+
+> 验证（2026-12-03）：`npm test` **922 项 / 1 项既有环境失败**（`sessions resume --run 平台 CLI 不存在时报错退出`：本机 PATH 上的 codex 先于「不存在」分支命中，master 上同样失败）、`npx tsc -b frontend` 通过、`node scripts/build-diagnostics.mjs --check` 通过、`node scripts/verify-claims.mjs --skip test-count` 13 项全通过、`node scripts/verify-vendor.mjs --check` 通过、Android `:app:compileDebugKotlin` 与 `:app:assembleDebug`（JDK 21 + SDK 35）通过。
+> `npm run lint` 本机不可用（Biome 二进制需 GLIBC ≥ 2.29，本机 2.28；musl 构建可运行但基线有既有错误），新增文件已用 musl 构建格式化。
+
+| 编号 | 状态 | 代码证据 | 测试证据 |
+| --- | --- | --- | --- |
+| H-1 CI 门禁 | ✅ 已实现 | `.github/workflows/test.yml`：`changes`（`dorny/paths-filter` 分流 backend/frontend/vendor/android）→ `test`（`npm test`）/ `generated`（`build:ui` + `build-diagnostics --check` + `tsc -b frontend` + claims + `git diff --exit-code`）/ `vendor`（pin + 重编译 diff）/ `android`（脚本契约测试 + `bash -n`）。`scripts/verify-claims.mjs` 读取 `claims.json` 逐条执行并按 `equals/contains` 比对，`--skip` 避免重复跑 `test-count`。`claims-receipts.mjs` 头注释改为指向 `test.yml`；`claims.json` 的 `demo-pages-workflow`、`tests-node-only`、`test-count` 已同步。 | `test/claims-verify.test.js`；本地全量 claims 13 通过 |
+| H-2 vendor pin | ✅ 已实现 | `lib/dsh/vendor/pins.json`（39 个 `src/` 文件 sha256 + 上游 repo/commit）；`scripts/verify-vendor.mjs`（`--check/--update/--json`）；`README.md` §7 第 8 步与 §7.1 补丁可撤矩阵。`dist/` 不参与哈希，用重编译 + diff 校验。 | `test/vendor-pins.test.js`（磁盘与 pins 一致、diffPins 三分类、CLI 退出码） |
+| H-4 构建可复现 | ✅ 已实现（签名链降级） | `build-rootfs.sh`：`--update-lock` 生成/比对 `android/scripts/rootfs-lock.json`（deb 版本 + 缓存 deb 哈希 + Node 哈希），漂移即失败；`package-runtime.mjs` 新增 `computeInputsSha256`、`inputsSha256`、`runtimeVersion = version+inputsSha256[0:16]`、`inputs`。**偏差**：上游用 `gpgv` 验 `Packages.xz`，debootstrap 不保留签名元数据，本仓库未实现签名链校验，以「lock 比对 + 缓存 deb 哈希」替代；首次真实构建生成 lock 后提交。 | `test/android-build.test.js`（同输入同哈希、键序无关） |
+| H-3 适配器 schema | ✅ 已实现 | `schema/platform-adapter.schema.json`（字段 + `$defs.errorCodes`，`package.json` `files` 收录）；`loader.js` 新增 `ADAPTER_ERROR`，`validateAdapter` 返回 `{code, path}`，broken 条目透传；`bin/platform.js` 的 `validate --json` 错误携带 `platform.adapter.*` + JSON Pointer。 | `test/adapter-schema.test.js`（schema 与加载器常量对账、全部适配器通过、错误码矩阵）；`test/platform-cli.test.js` 断言稳定码与 path |
+| H-5 契约文档 | ✅ 已实现 | `docs/maintenance/README.md` + `ensure-single-flight-contract.md`（不变量 / 边界 / 8 条反证 / 未验证）。 | 文档（无自动化） |
+| G-1 构建号 | ✅ 已实现 | `build.gradle`：`APP_VERSION_NAME` 唯一人工维护，`versionCode` 由内联 `versionCodeOf` 推导（0.1.1 → 1001，替代手写 `versionCode 2`）；`android/scripts/version-code.mjs` 同算法；`build-apk.sh` 打印 versionCode，签名阶段 `apksigner verify --verbose --print-certs` 要求 v2/v3 全 true（minSdk 26 不签 v1）、证书 SHA-256 与 `APKSIGNER_CERT_SHA256` / `android/build/last-release-cert.sha256` 一致，失败即 `die`（早于写 `android/build/dist/`）。 | `test/android-build.test.js`（单调递增、与 Gradle 一致、签名清单与 dist 顺序） |
+
+#### 13.3.1 顺带完成的 F-2 / F-1（Android）
+
+| 编号 | 状态 | 代码证据 | 说明 |
+| --- | --- | --- | --- |
+| F-2 rootfs baseId | ✅ 已实现（未真实构建） | `android/scripts/rootfs-base-id.mjs`（输入 → sha256）；`build-rootfs.sh` 写入清单 `baseId`；`RootfsInstaller.readRootfsBaseId()` 以 baseId 作为 `.rootfs.version`，旧清单退回 `version`。只改 `APP_VERSION_NAME` 时 rootfs 不再重解。**未做**上游的「白名单路径局部替换」——输入一致即整层保留，已覆盖「只改版本名」验收。 | 需 root/debootstrap 环境首次真实构建后提交 `rootfs-lock.json` |
+| F-1 app-bundle 事务化 | ✅ 已实现（未真机实测） | `RootfsInstaller`：`runtime/app-upgrade.json`（`prepare`/`upgrade`）+ `recoverAppUpgrade()`（入口调用）+ `replaceDirectory`；替换完成只差收尾时日志 `app upgrade recovered`，不重解。 | 编译通过；设备级 kill 时序未实测 |
+
+**Android 待验证清单**：真机安装后杀进程验证 journal 恢复；只改版本名重建 APK 后确认 rootfs 目录 mtime 不变；`apksigner` 校验在真实签名包上通过。

@@ -51,7 +51,9 @@ list:   列出全部平台，与 GET /api/platforms 同源（lib/platforms.listP
 validate: 对给定适配器文件做与加载器同一套校验（导出对象 / id 正则 ^[a-z0-9][a-z0-9-]*$ /
          label 字符串 / 必需函数 defaultDir、getSession【list、parse 可为 null 语义】/
          id 不冲突；已声明替代（settings.replaced ∪ 同目录 manifest.replaces）时允许
-         覆盖包内置）。通过后再调其 list(defaultDir()) 取会话计数与首条 id；
+         覆盖包内置）。失败时 --json 的 error 携带稳定码 code 与 JSON Pointer path
+         （如 {"code":"platform.adapter.missingFunction","path":"/getSession"}）。
+         通过后再调其 list(defaultDir()) 取会话计数与首条 id；
          list 缺失 → 跳过会话枚举；defaultDir 抛错或 list 抛错/非数组 →
          「校验通过但会话不可读」报错。
          dry-run：不写 registry、不改 PLATFORMS、不持久化任何状态。
@@ -77,12 +79,12 @@ export: 把包内置（origin=package）或项目平台（origin=project）导�
 Exit 0: 成功（validate 指校验通过且会话可读）。Exit 1: 参数/运行时/校验错误。
 `;
 
-function errorDocument(code, message) {
-  return { schemaVersion: 1, kind: 'error', error: { code, message } };
+function errorDocument(code, message, path) {
+  return { schemaVersion: 1, kind: 'error', error: { code, message, ...(path ? { path } : {}) } };
 }
 
-function emitError(json, message, code = 'usage', help = false) {
-  if (json) process.stdout.write(`${JSON.stringify(errorDocument(code, message))}\n`);
+function emitError(json, message, code = 'usage', help = false, path = undefined) {
+  if (json) process.stdout.write(`${JSON.stringify(errorDocument(code, message, path))}\n`);
   process.stderr.write(`agentlray platform: ${message}\n${help && !json ? HELP : ''}`);
   process.exitCode = 1;
 }
@@ -175,7 +177,10 @@ async function commandValidate(file, json) {
   const check = validateAdapter(adapter, ALL_PLATFORMS, { replaced });
   if (!check.ok) {
     const e = new Error(`适配器校验失败：${check.error}`);
-    e.code = 'validate';
+    // 稳定错误码 + JSON Pointer（如 platform.adapter.missingFunction / "/getSession"），
+    // 供脚本按码分支；中文 message 保留给人类阅读。
+    e.code = check.code || 'validate';
+    e.path = check.path;
     throw e;
   }
 
@@ -411,7 +416,7 @@ async function main(args, _mode = 'platform') {
       await commandExport(parsed.positionals[0], parsed.options, json);
     }
   } catch (error) {
-    emitError(json, error.message, error.code || 'usage', error.usage === true);
+    emitError(json, error.message, error.code || 'usage', error.usage === true, error.path);
   }
 }
 
